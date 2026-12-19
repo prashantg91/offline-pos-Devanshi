@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="mr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ऑफलाइन स्मार्ट बिलिंग सिस्टम (Offline POS)</title>
+  <!-- QR स्कॅनरसाठी हलकी लायब्ररी (ऑनलाइन असताना लोड होईल; ऑफलाइनमध्ये मॅन्युअल कोड एन्ट्री नेहमी चालेल) -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #f3f4f6; color: #1f2937; padding-bottom: 70px; }
+    header { background: #0f766e; color: white; padding: 14px 16px; text-align: center; font-size: 1.15rem; font-weight: bold; position: sticky; top: 0; z-index: 10; }
+    .container { padding: 12px; max-width: 600px; margin: auto; }
+    .card { background: white; border-radius: 10px; padding: 14px; margin-bottom: 12px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+    h3 { margin: 0 0 10px 0; font-size: 1rem; color: #0f766e; }
+    input, select, button { width: 100%; padding: 10px; margin-bottom: 8px; border-radius: 6px; border: 1px solid #d1d5db; font-size: 0.95rem; }
+    button { background: #0f766e; color: white; border: none; font-weight: bold; cursor: pointer; }
+    button:active { opacity: 0.85; }
+    button.secondary { background: #4b5563; }
+    button.danger { background: #dc2626; padding: 5px 10px; width: auto; font-size: 0.85rem; margin: 0; }
+    button.small { padding: 5px 10px; width: auto; margin: 0; font-size: 0.85rem; }
+    .row { display: flex; gap: 8px; }
+    .row > * { flex: 1; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin-top: 8px; }
+    th, td { border-bottom: 1px solid #e5e7eb; padding: 8px 4px; text-align: left; }
+    th { background: #f9fafb; color: #374151; }
+    .total-box { font-size: 1.25rem; font-weight: bold; text-align: right; color: #0f766e; margin: 10px 0; }
+    .low-stock { color: #dc2626; font-weight: bold; }
+    .tabs { position: fixed; bottom: 0; left: 0; right: 0; background: white; display: flex; border-top: 1px solid #d1d5db; z-index: 20; }
+    .tab-btn { flex: 1; padding: 12px 4px; background: white; color: #4b5563; border: none; border-radius: 0; margin: 0; font-size: 0.85rem; font-weight: 600; }
+    .tab-btn.active { color: #0f766e; border-top: 3px solid #0f766e; background: #f0fdfa; }
+    .hidden { display: none; }
+    #reader { width: 100%; margin-bottom: 8px; }
+    .badge { background: #fef2f2; color: #dc2626; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; }
+  </style>
+</head>
+<body>
+
+<header>🛒 ऑफलाइन स्मार्ट बिलिंग सिस्टम</header>
+
+<div class="container">
+
+  <!-- टॅब १: बिलिंग -->
+  <div id="tab-billing">
+    <div class="card">
+      <h3>📷 QR कोड स्कॅन करा / कोड टाका</h3>
+      <div id="reader"></div>
+      <div class="row">
+        <button id="btn-scan" onclick="toggleScanner()">कॅमेरा स्कॅनर चालू करा</button>
+      </div>
+      <div class="row" style="margin-top:6px;">
+        <input type="text" id="manual-code" placeholder="QR कोड टाका (उदा. P101)" />
+        <button class="secondary" style="flex:0.45;" onclick="addByManualCode()">जोडा</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>🧾 चालू बिल (Cart)</h3>
+      <table>
+        <thead>
+          <tr><th>प्रॉडक्ट</th><th>दर</th><th>संख्या</th><th>एकूण</th><th></th></tr>
+        </thead>
+        <tbody id="cart-body">
+          <tr><td colspan="5" style="text-align:center;color:#6b7280;">अजून कोणतेही प्रॉडक्ट जोडलेले नाही</td></tr>
+        </tbody>
+      </table>
+      <div class="total-box">एकूण: ₹<span id="cart-total">0</span></div>
+      <div class="row">
+        <select id="payment-mode">
+          <option value="Cash">💵 Cash (रोख)</option>
+          <option value="UPI">📱 UPI / Online</option>
+        </select>
+        <button onclick="generateBill()">बिल सेव्ह करा</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- टॅब २: प्रॉडक्ट व स्टॉक -->
+  <div id="tab-stock" class="hidden">
+    <div class="card">
+      <h3>➕ नवीन प्रॉडक्ट जोडा / अपडेट करा</h3>
+      <input type="text" id="p-code" placeholder="QR कोड ID (उदा. P101)" />
+      <input type="text" id="p-name" placeholder="प्रॉडक्टचे नाव (उदा. साखर १ किलो)" />
+      <div class="row">
+        <input type="number" id="p-price" placeholder="विक्री किंमत (₹)" />
+        <input type="number" id="p-stock" placeholder="सध्याचा स्टॉक" />
+      </div>
+      <button onclick="saveProduct()">प्रॉडक्ट सेव्ह करा</button>
+    </div>
+
+    <div class="card">
+      <h3>📦 उपलब्ध स्टॉक यादी</h3>
+      <table>
+        <thead>
+          <tr><th>कोड</th><th>नाव</th><th>दर</th><th>स्टॉक</th><th></th></tr>
+        </thead>
+        <tbody id="stock-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- टॅब ३: रिपोर्ट व बॅकअप -->
+  <div id="tab-reports" class="hidden">
+    <div class="card">
+      <h3>📊 विक्री अहवाल (Sales Report)</h3>
+      <p style="margin:4px 0;">आजची एकूण बिले: <b id="rep-count">0</b></p>
+      <p style="margin:4px 0;">आजची एकूण विक्री: <b style="color:#0f766e;">₹<span id="rep-total">0</span></b></p>
+      <p style="margin:4px 0; font-size:0.9rem;">💵 Cash: ₹<span id="rep-cash">0</span> | 📱 UPI: ₹<span id="rep-upi">0</span></p>
+      <button class="secondary" style="margin-top:8px;" onclick="exportSalesCSV()">📥 विक्री रिपोर्ट Excel (CSV) डाउनलोड</button>
+    </div>
+
+    <div class="card">
+      <h3>💾 बॅकअप आणि रिस्टोअर</h3>
+      <p style="font-size:0.85rem; color:#4b5563; margin-top:0;">सर्व प्रॉडक्ट्स आणि बिलांचा डेटा सुरक्षित ठेवण्यासाठी वेळोवेळी बॅकअप डाउनलोड करून ठेवा.</p>
+      <button onclick="downloadBackup()">⬇️ बॅकअप डाउनलोड करा (.json)</button>
+      <div style="margin-top:8px;">
+        <label style="font-size:0.85rem; font-weight:bold;">⬆️ जुना बॅकअप रिस्टोअर करा:</label>
+        <input type="file" id="restore-file" accept=".json" onchange="restoreBackup(event)" />
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>🧾 शेवटची बिले</h3>
+      <div id="recent-bills" style="font-size:0.85rem; color:#374151;"></div>
+    </div>
+  </div>
+
+</div>
+
+<!-- तळाचे नेव्हिगेशन टॅब्स -->
+<div class="tabs">
+  <button class="tab-btn active" onclick="switchTab('billing', this)">🧾 बिलिंग</button>
+  <button class="tab-btn" onclick="switchTab('stock', this)">📦 स्टॉक</button>
+  <button class="tab-btn" onclick="switchTab('reports', this)">📊 रिपोर्ट / बॅकअप</button>
+</div>
+
+<script>
+  // --- डेटा स्टोरेज (LocalStorage) ---
+  let products = JSON.parse(localStorage.getItem('pos_products')) || [
+    { code: 'P101', name: 'साखर १ किलो', price: 45, stock: 20 },
+    { code: 'P102', name: 'चहा पावडर २५० ग्रॅम', price: 120, stock: 10 },
+    { code: 'P103', name: 'बिस्कीट पुडा', price: 20, stock: 4 }
+  ];
+  let bills = JSON.parse(localStorage.getItem('pos_bills')) || [];
+  let cart = [];
+  let html5QrCode = null;
+  let isScanning = false;
+
+  function persist() {
+    localStorage.setItem('pos_products', JSON.stringify(products));
+    localStorage.setItem('pos_bills', JSON.stringify(bills));
+  }
+
+  // --- टॅब स्विचिंग ---
+  function switchTab(name, btn) {
+    ['billing', 'stock', 'reports'].forEach(t => {
+      document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
+    });
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    if (name !== 'billing' && isScanning) toggleScanner();
+    if (name === 'stock') renderStock();
+    if (name === 'reports') renderReports();
+  }
+
+  // --- QR स्कॅनर लॉजिक ---
+  function toggleScanner() {
+    const btn = document.getElementById('btn-scan');
+    if (typeof Html5Qrcode === 'undefined') {
+      alert('कॅमेरा स्कॅनर लायब्ररी लोड झालेली नाही. कृपया एकदा इंटरनेट चालू करून पेज उघडा किंवा खाली मॅन्युअल कोड टाका.');
+      return;
+    }
+    if (!isScanning) {
+      html5QrCode = new Html5Qrcode("reader");
+      html5QrCode.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 220, height: 220 } },
+        (decodedText) => {
+          addProductToCart(decodedText.trim());
+          // थोड्या वेळाचा गॅप जेणेकरून एकच कोड सलग १० वेळा स्कॅन होऊ नये
+          html5QrCode.pause();
+          setTimeout(() => { if (isScanning) html5QrCode.resume(); }, 1200);
+        }
+      ).then(() => {
+        isScanning = true;
+        btn.innerText = 'कॅमेरा बंद करा';
+        btn.classList.add('danger');
+      }).catch(err => {
+        alert('कॅमेरा चालू करता आला नाही (HTTPS किंवा कॅमेरा परवानगी तपासा): ' + err);
+      });
+    } else {
+      html5QrCode.stop().then(() => {
+        isScanning = false;
+        btn.innerText = 'कॅमेरा स्कॅनर चालू करा';
+        btn.classList.remove('danger');
+      });
+    }
+  }
+
+  // --- कार्ट व बिलिंग लॉजिक ---
+  function addByManualCode() {
+    const input = document.getElementById('manual-code');
+    const code = input.value.trim();
+    if (!code) return;
+    addProductToCart(code);
+    input.value = '';
+  }
+
+  function addProductToCart(code) {
+    const prod = products.find(p => p.code.toLowerCase() === code.toLowerCase());
+    if (!prod) {
+      alert('हा QR कोड (' + code + ') स्टॉकमध्ये सापडला नाही! आधी "स्टॉक" टॅबमध्ये प्रॉडक्ट जोडा.');
+      return;
+    }
+    const existing = cart.find(c => c.code === prod.code);
+    if (existing) {
+      if (existing.qty + 1 > prod.stock) {
+        alert(prod.name + ' चा पुरेसा स्टॉक उपलब्ध नाही!');
+        return;
+      }
+      existing.qty += 1;
+    } else {
+      if (prod.stock <= 0) {
+        alert(prod.name + ' चा स्टॉक संपला आहे!');
+        return;
+      }
+      cart.push({ code: prod.code, name: prod.name, price: prod.price, qty: 1 });
+    }
+    renderCart();
+  }
+
+  function updateCartQty(idx, delta) {
+    const item = cart[idx];
+    const prod = products.find(p => p.code === item.code);
+    const newQty = item.qty + delta;
+    if (newQty <= 0) {
+      cart.splice(idx, 1);
+    } else if (prod && newQty > prod.stock) {
+      alert('पुरेसा स्टॉक उपलब्ध नाही!');
+      return;
+    } else {
+      item.qty = newQty;
+    }
+    renderCart();
+  }
+
+  function renderCart() {
+    const tbody = document.getElementById('cart-body');
+    if (cart.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#6b7280;">अजून कोणतेही प्रॉडक्ट जोडलेले नाही</td></tr>';
+      document.getElementById('cart-total').innerText = '0';
+      return;
+    }
+    let total = 0;
+    tbody.innerHTML = cart.map((item, i) => {
+      const sub = item.price * item.qty;
+      total += sub;
+      return `<tr>
+        <td>${item.name}</td>
+        <td>₹${item.price}</td>
+        <td>
+          <button class="small secondary" onclick="updateCartQty(${i},-1)">-</button>
+          <b>${item.qty}</b>
+          <button class="small secondary" onclick="updateCartQty(${i},1)">+</button>
+        </td>
+        <td>₹${sub}</td>
+        <td><button class="danger" onclick="updateCartQty(${i},-${item.qty})">×</button></td>
+      </tr>`;
+    }).join('');
+    document.getElementById('cart-total').innerText = total;
+  }
+
+  function generateBill() {
+    if (cart.length === 0) {
+      alert('बिल बनवण्यासाठी आधी प्रॉडक्ट जोडा!');
+      return;
+    }
+    const mode = document.getElementById('payment-mode').value;
+    const total = cart.reduce((s, i) => s + i.price * i.qty, 0);
+
+    // स्टॉक मधून वजा करणे
+    cart.forEach(item => {
+      const prod = products.find(p => p.code === item.code);
+      if (prod) prod.stock = Math.max(0, prod.stock - item.qty);
+    });
+
+    const bill = {
+      id: 'BILL-' + (bills.length + 1),
+      date: new Date().toISOString().slice(0, 10),
+      time: new Date().toLocaleTimeString('mr-IN'),
+      items: JSON.parse(JSON.stringify(cart)),
+      total: total,
+      mode: mode
+    };
+    bills.unshift(bill);
+    persist();
+    cart = [];
+    renderCart();
+    alert(`बिल सेव्ह झाले! (${bill.id})\nएकूण रक्कम: ₹${bill.total} (${bill.mode})`);
+  }
+
+  // --- स्टॉक मॅनेजमेंट ---
+  function saveProduct() {
+    const code = document.getElementById('p-code').value.trim();
+    const name = document.getElementById('p-name').value.trim();
+    const price = Number(document.getElementById('p-price').value);
+    const stock = Number(document.getElementById('p-stock').value);
+    if (!code || !name || isNaN(price) || isNaN(stock)) {
+      alert('कृपया सर्व माहिती अचूक भरा.');
+      return;
+    }
+    const existing = products.find(p => p.code.toLowerCase() === code.toLowerCase());
+    if (existing) {
+      existing.name = name;
+      existing.price = price;
+      existing.stock = stock;
+    } else {
+      products.push({ code, name, price, stock });
+    }
+    persist();
+    ['p-code', 'p-name', 'p-price', 'p-stock'].forEach(id => document.getElementById(id).value = '');
+    renderStock();
+    alert('प्रॉडक्ट सेव्ह झाले!');
+  }
+
+  function deleteProduct(code) {
+    if (!confirm('हे प्रॉडक्ट काढून टाकायचे का?')) return;
+    products = products.filter(p => p.code !== code);
+    persist();
+    renderStock();
+  }
+
+  function renderStock() {
+    const tbody = document.getElementById('stock-body');
+    tbody.innerHTML = products.map(p => `
+      <tr>
+        <td><b>${p.code}</b></td>
+        <td>${p.name} ${p.stock <= 5 ? '<span class="badge">कमी स्टॉक</span>' : ''}</td>
+        <td>₹${p.price}</td>
+        <td class="${p.stock <= 5 ? 'low-stock' : ''}">${p.stock}</td>
+        <td><button class="danger" onclick="deleteProduct('${p.code}')">×</button></td>
+      </tr>
+    `).join('');
+  }
+
+  // --- रिपोर्ट्स आणि बॅकअप ---
+  function renderReports() {
+    const today = new Date().toISOString().slice(0, 10);
+    const todayBills = bills.filter(b => b.date === today);
+    const total = todayBills.reduce((s, b) => s + b.total, 0);
+    const cash = todayBills.filter(b => b.mode === 'Cash').reduce((s, b) => s + b.total, 0);
+    const upi = todayBills.filter(b => b.mode === 'UPI').reduce((s, b) => s + b.total, 0);
+
+    document.getElementById('rep-count').innerText = todayBills.length;
+    document.getElementById('rep-total').innerText = total;
+    document.getElementById('rep-cash').innerText = cash;
+    document.getElementById('rep-upi').innerText = upi;
+
+    const recent = document.getElementById('recent-bills');
+    recent.innerHTML = bills.slice(0, 10).map(b =>
+      `<div style="border-bottom:1px solid #eee;padding:6px 0;">
+        <b>${b.id}</b> (${b.date} ${b.time}) — ₹${b.total} [${b.mode}]
+      </div>`
+    ).join('') || 'अजून कोणतेही बिल सेव्ह झालेले नाही.';
+  }
+
+  function exportSalesCSV() {
+    let csv = 'Bill ID,Date,Time,Mode,Total Amount\n';
+    bills.forEach(b => {
+      csv += `${b.id},${b.date},${b.time},${b.mode},${b.total}\n`;
+    });
+    downloadFile(csv, 'sales-report.csv', 'text/csv');
+  }
+
+  function downloadBackup() {
+    const data = JSON.stringify({ products, bills }, null, 2);
+    const date = new Date().toISOString().slice(0, 10);
+    downloadFile(data, `pos-backup-${date}.json`, 'application/json');
+  }
+
+  function restoreBackup(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const data = JSON.parse(e.target.result);
+        if (Array.isArray(data.products) && Array.isArray(data.bills)) {
+          products = data.products;
+          bills = data.bills;
+          persist();
+          renderStock();
+          renderReports();
+          alert('बॅकअप यशस्वीरित्या रिस्टोअर झाला!');
+        } else {
+          alert('चुकीची बॅकअप फाईल.');
+        }
+      } catch (err) {
+        alert('फाईल वाचता आली नाही.');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function downloadFile(content, filename, type) {
+    const blob = new Blob([content], { type });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+  }
+
+  // सुरुवातीला स्टॉक रेंडर करा
+  renderStock();
+</script>
+</body>
+</html>
